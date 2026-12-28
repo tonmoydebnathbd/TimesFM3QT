@@ -1,0 +1,6 @@
+numpy
+pandas
+scipy
+wfdb
+torch
+timesfm @ git+https://github.com/google-research/timesfm@ea457bd17a31c7df4d392ceef30bcb170ae1272a
