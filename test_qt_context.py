@@ -36,6 +36,14 @@ def test_past_does_not_depend_on_future():
     assert np.array_equal(first['peaks'], second['peaks'])
 
 
+def test_alignment_removes_a_pure_timing_error():
+    x, sample, symbol = synthetic()
+    item = list(targets(x, beats_from_annotation(sample, symbol)))[-5]
+    s = score(np.roll(item['y'], 10), item)
+    assert s['timing_ms'] == 40 and s['beat_rmse'] > .1
+    assert s['aligned_beat_rmse'] < 1e-9 and s['aligned_beat_r'] > .999
+
+
 def test_median_rr_ignores_one_odd_interval():
     peaks = np.array([0, 200, 400, 600, 800, 1000, 1130])
     assert median_rr(peaks, 4) == 200 and median_rr(peaks, 6) == 200
@@ -54,4 +62,5 @@ if __name__ == '__main__':
     test_past_does_not_depend_on_future()
     test_median_rr_ignores_one_odd_interval()
     test_skipped_beat_is_counted()
+    test_alignment_removes_a_pure_timing_error()
     print('ok')

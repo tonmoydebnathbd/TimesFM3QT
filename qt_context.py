@@ -16,6 +16,7 @@ from scipy.stats import wilcoxon
 FS = 250
 H = 2 * FS                      # 2 s forecast
 CONTEXT_BEATS = [2, 4, 6, 12]   # identical targets for every value
+ALIGNED = ['aligned_qrs_rmse', 'aligned_beat_rmse', 'aligned_beat_r']
 QRS_SYMBOLS = set('NLRBAaJSVrFejnE/fQ?')
 METRICS = ['timing_ms', 'amp_err_mv', 'amp_ratio', 'peak_mae_mv', 'qrs_rmse', 'beat_rmse', 'beat_r']
 
@@ -108,13 +109,20 @@ def score(p, t):
     a_ref, a_pred = y[t['peak']] - base(y), p[guess] - base(p)
     a, b = p[beat], y[beat]
     flat = a.std() < 1e-9 or b.std() < 1e-9
+    # Shape only: move the forecast so its R sits on the recorded R. Uses the truth, so it is a
+    # diagnostic and not an achievable forecast.
+    moved = p[np.clip(np.arange(H) + guess - t['peak'], 0, H - 1)]
+    c = moved[beat]
+    aligned = dict(aligned_qrs_rmse=np.sqrt(np.mean((moved[qrs] - y[qrs]) ** 2)),
+                   aligned_beat_rmse=np.sqrt(np.mean((c - b) ** 2)),
+                   aligned_beat_r=0. if c.std() < 1e-9 or b.std() < 1e-9 else np.corrcoef(c, b)[0, 1])
     return dict(timing_ms=abs(guess - t['peak']) * 1000 / FS,
                 amp_err_mv=abs(a_pred - a_ref),
                 amp_ratio=a_pred / a_ref if abs(a_ref) > .1 else np.nan,
                 peak_mae_mv=abs(p[guess] - y[t['peak']]),
                 qrs_rmse=np.sqrt(np.mean((p[qrs] - y[qrs]) ** 2)),
                 beat_rmse=np.sqrt(np.mean((a - b) ** 2)),
-                beat_r=0. if flat else np.corrcoef(a, b)[0, 1])
+                beat_r=0. if flat else np.corrcoef(a, b)[0, 1], **aligned)
 
 
 def holm(p):
@@ -126,10 +134,11 @@ def holm(p):
     return out
 
 
-def analyse(df, out, boot=10000, suffix=''):
-    record = df.groupby(['method', 'record'])[METRICS].mean()
+def analyse(df, out, boot=10000, suffix='', metrics=METRICS):
+    record = df.groupby(['method', 'record'])[metrics].mean()
     summary = record.groupby('method').mean()
-    summary['amp_ratio'] = record.amp_ratio.groupby('method').median()
+    if 'amp_ratio' in metrics:
+        summary['amp_ratio'] = record.amp_ratio.groupby('method').median()
     summary.to_csv(out / f'summary{suffix}.csv')
     rng = np.random.default_rng(0)
     rows = []
@@ -140,7 +149,7 @@ def analyse(df, out, boot=10000, suffix=''):
     pairs += [(f'template_medrr_k{k}', f'template_k{k}') for k in CONTEXT_BEATS]
     for new, ref in pairs:
         block = []
-        for m in [m for m in METRICS if m != 'amp_ratio']:
+        for m in [m for m in metrics if m != 'amp_ratio']:
             d = (record.loc[new, m] - record.loc[ref, m]).dropna().to_numpy()
             means = d[rng.integers(len(d), size=(boot, len(d)))].mean(1)
             block.append(dict(new=new, reference=ref, metric=m, records=len(d), mean_diff=d.mean(),
@@ -201,10 +210,13 @@ def run(data, out, forecast, limit=None):
     df.to_csv(out / 'per_target.csv', index=False)
     print('targets', int(sum(r['targets'] for r in log)), 'records', df.record.nunique())
     analyse(df, out)
+    # Separate files and a separate Holm family, so the planned comparisons are unaffected.
+    analyse(df, out, suffix='_aligned', metrics=ALIGNED)
     clean = df[df.skipped == 0]
     print('targets without skipped beats', len(clean) // df.method.nunique(), 'records', clean.record.nunique())
     if len(clean):
         analyse(clean, out, suffix='_noskip')
+        analyse(clean, out, suffix='_aligned_noskip', metrics=ALIGNED)
 
 
 def main():
