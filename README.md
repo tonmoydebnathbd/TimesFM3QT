@@ -38,30 +38,29 @@ python finetune.py --methods head lora full
 R amplitude, timing and aligned scores now use the true R extremum, not the annotated sample.
 Add `--run-folds 0 1 2 3 4` to test every record once; one fold tests about a fifth of them.
 
-## Results
-
-**Outdated:** computed before the R-peak scoring fix. Re-score before citing amplitude or timing.
+## Results (frozen model)
 
 QT Database: 2,920 targets from 97 of 105 records (8 had no eligible target). Means over records;
-amplitude ratio is the median (1 is ideal).
+amplitude ratio is the median over records (1 is ideal). Aligned scores move each forecast so its R sits
+on the recorded R, so they measure shape and are not achievable forecasts.
 
-| Method | R amp. ratio | R amp. error (mV) | R timing error (ms) | Beat RMSE (mV) | Beat r |
-|---|---|---|---|---|---|
-| Template, k=2 | 1.14 | 0.381 | 52 | 0.270 | 0.532 |
-| Template, median RR, k=2 | 1.12 | 0.378 | 54 | 0.272 | 0.523 |
-| TimesFM, k=2 | 0.98 | 0.320 | 54 | 0.256 | 0.548 |
-| TimesFM, k=4 | 0.91 | 0.418 | 67 | 0.243 | 0.561 |
-| TimesFM, k=6 | 0.92 | 0.439 | 70 | 0.241 | 0.569 |
-| TimesFM, k=12 | 0.88 | 0.472 | 71 | 0.241 | 0.566 |
+| Method | R amp. ratio | R amp. error (mV) | R timing error (ms) | Aligned beat RMSE (mV) | Aligned beat r | Beat RMSE (mV) |
+|---|---|---|---|---|---|---|
+| Template, k=2 | 0.99 | 0.132 | 50 | 0.092 | 0.959 | 0.270 |
+| Template, k=12 | 0.99 | 0.128 | 49 | 0.095 | 0.965 | 0.276 |
+| TimesFM, k=2 | 0.85 | 0.269 | 53 | 0.127 | 0.908 | 0.256 |
+| TimesFM, k=4 | 0.76 | 0.425 | 65 | 0.148 | 0.849 | 0.243 |
+| TimesFM, k=6 | 0.74 | 0.453 | 68 | 0.153 | 0.833 | 0.241 |
+| TimesFM, k=12 | 0.69 | 0.516 | 70 | 0.158 | 0.822 | 0.241 |
 
-- More context (4-12 beats vs 2): beat RMSE 0.013-0.015 mV lower; R amplitude error and timing
-  error higher (all Holm-significant). No clear change in beat correlation.
-- TimesFM vs template at 2 beats: lower R amplitude error and RMSE, no significant timing difference.
-- TimesFM vs template at 4-12 beats: lower RMSE, later or earlier R peaks (15-20 ms more error),
-  no significant amplitude difference.
+- More context does not help: beyond 2 beats, R amplitude, timing and aligned shape are all
+  Holm-significantly worse. Only raw RMSE improves slightly.
+- The templates beat TimesFM on R amplitude and aligned shape at every context length. Timing does not
+  differ significantly at 2 beats and is worse for TimesFM at 4-12 beats.
+- TimesFM has lower raw RMSE. A flattened forecast is penalised less under timing uncertainty, so this
+  is not evidence of a better waveform.
 - The median-RR template did not improve on the last-RR template.
-- 46 targets had an R peak detected before the target beat. Without them timing errors are about
-  7 ms lower and the comparisons above hold.
+- Excluding the 46 targets with a detected skipped beat leaves these conclusions unchanged.
 
-The median-RR baseline and skipped-beat check were added after seeing the first results.
-The `aligned_*` metrics have not been run on QT yet. First lead only; frozen model; one database.
+The aligned scores, median-RR baseline, skipped-beat check and R-peak scoring fix came after seeing
+earlier results. First lead only; one database. Fine-tuning has not been run on QT yet.
