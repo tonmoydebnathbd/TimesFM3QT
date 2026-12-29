@@ -1,7 +1,7 @@
 """Checks on synthetic ECG. They test the code, not any model."""
 import numpy as np
 
-from qt_context import FS, H, CONTEXT_BEATS, beats_from_annotation, score, targets, template
+from qt_context import FS, H, CONTEXT_BEATS, beats_from_annotation, median_rr, score, targets, template
 
 
 def synthetic(n=40, rr=200):
@@ -36,7 +36,22 @@ def test_past_does_not_depend_on_future():
     assert np.array_equal(first['peaks'], second['peaks'])
 
 
+def test_median_rr_ignores_one_odd_interval():
+    peaks = np.array([0, 200, 400, 600, 800, 1000, 1130])
+    assert median_rr(peaks, 4) == 200 and median_rr(peaks, 6) == 200
+
+
+def test_skipped_beat_is_counted():
+    x, sample, symbol = synthetic()
+    beats = beats_from_annotation(sample, symbol)
+    assert all(t['skipped'] == 0 for t in targets(x, beats))
+    missing = beats[:20] + beats[21:]          # one beat in the signal but not annotated
+    assert sorted(t['skipped'] for t in targets(x, missing))[-2:] == [0, 1]
+
+
 if __name__ == '__main__':
     test_periodic_template_is_exact()
     test_past_does_not_depend_on_future()
+    test_median_rr_ignores_one_odd_interval()
+    test_skipped_beat_is_counted()
     print('ok')

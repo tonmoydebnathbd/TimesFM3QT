@@ -60,6 +60,20 @@ def template(past, peaks, k, rr):
     return np.mean(stack, axis=0)
 
 
+def median_rr(peaks, k):
+    """Median of the last k RR intervals."""
+    return int(round(float(np.median(np.diff(peaks[-k - 1:])))))
+
+
+def skipped_beats(x, origin, r):
+    """R peaks detected between the forecast origin and the target R (0.2 s guard).
+
+    A diagnostic only: it reads samples after the origin and never feeds a forecast.
+    """
+    peaks, _ = detect_r(x)
+    return int(np.sum((peaks > origin) & (peaks < r - int(.2 * FS))))
+
+
 def targets(x, beats):
     """Yield eligible targets with everything derived from the past attached."""
     for prev, cur in zip(beats, beats[1:]):
@@ -79,6 +93,7 @@ def targets(x, beats):
         rr = int(peaks[-1] - peaks[-2])
         starts = {k: max(0, int(peaks[-k] - .4 * np.median(np.diff(peaks[-k - 1:])))) for k in CONTEXT_BEATS}
         yield dict(past=past, y=x[origin:origin + H], peaks=peaks, sign=sign, rr=rr, starts=starts,
+                   skipped=skipped_beats(x[offset:origin + H], origin - offset, cur['r'] - offset),
                    origin=origin, pon=pon - origin, qon=qon - origin, qoff=qoff - origin,
                    toff=toff - origin, peak=cur['r'] - origin)
 
@@ -111,15 +126,18 @@ def holm(p):
     return out
 
 
-def analyse(df, out, boot=10000):
+def analyse(df, out, boot=10000, suffix=''):
     record = df.groupby(['method', 'record'])[METRICS].mean()
     summary = record.groupby('method').mean()
     summary['amp_ratio'] = record.amp_ratio.groupby('method').median()
-    summary.to_csv(out / 'summary.csv')
+    summary.to_csv(out / f'summary{suffix}.csv')
     rng = np.random.default_rng(0)
     rows = []
     pairs = [(f'timesfm_k{k}', 'timesfm_k2') for k in CONTEXT_BEATS[1:]]
     pairs += [(f'timesfm_k{k}', f'template_k{k}') for k in CONTEXT_BEATS]
+    # Added after the first full run. Kept last so the bootstrap draws above do not change.
+    pairs += [(f'timesfm_k{k}', f'template_medrr_k{k}') for k in CONTEXT_BEATS]
+    pairs += [(f'template_medrr_k{k}', f'template_k{k}') for k in CONTEXT_BEATS]
     for new, ref in pairs:
         block = []
         for m in [m for m in METRICS if m != 'amp_ratio']:
@@ -131,7 +149,7 @@ def analyse(df, out, boot=10000):
                               p=wilcoxon(d).pvalue if np.any(d != 0) else 1.))
         for row, adj in zip(block, holm([r['p'] for r in block])):
             rows.append({**row, 'p_holm': adj})
-    pd.DataFrame(rows).to_csv(out / 'paired.csv', index=False)
+    pd.DataFrame(rows).to_csv(out / f'paired{suffix}.csv', index=False)
     print(summary.round(4).to_string())
 
 
@@ -160,7 +178,8 @@ def run(data, out, forecast, limit=None):
         assert record.fs == FS, (name, record.fs)
         ann = wfdb.rdann(str(data / name), 'q1c')
         items = list(targets(record.p_signal[:, 0], beats_from_annotation(ann.sample, ann.symbol)))
-        log.append(dict(record=name, lead=record.sig_name[0], targets=len(items)))
+        log.append(dict(record=name, lead=record.sig_name[0], targets=len(items),
+                        targets_with_skips=sum(t['skipped'] > 0 for t in items)))
         if not items:
             continue
         print(name, len(items), flush=True)
@@ -168,17 +187,24 @@ def run(data, out, forecast, limit=None):
         for k in CONTEXT_BEATS:
             preds[f'timesfm_k{k}'] = forecast([t['past'][t['starts'][k]:] for t in items])
             preds[f'template_k{k}'] = [template(t['past'], t['peaks'], k, t['rr']) for t in items]
+            preds[f'template_medrr_k{k}'] = [template(t['past'], t['peaks'], k, median_rr(t['peaks'], k))
+                                             for t in items]
         np.savez_compressed(out / f'{name}.npz', truth=np.stack([t['y'] for t in items]),
                             origin=[t['origin'] for t in items], **{m: np.stack(v) for m, v in preds.items()})
         for method, values in preds.items():
             for t, p in zip(items, values):
                 assert len(p) == H and np.isfinite(p).all()
-                rows.append(dict(record=name, origin=t['origin'], method=method, **score(p, t)))
+                rows.append(dict(record=name, origin=t['origin'], method=method, skipped=t['skipped'],
+                                 **score(p, t)))
     pd.DataFrame(log).to_csv(out / 'records.csv', index=False)
     df = pd.DataFrame(rows)
     df.to_csv(out / 'per_target.csv', index=False)
     print('targets', int(sum(r['targets'] for r in log)), 'records', df.record.nunique())
     analyse(df, out)
+    clean = df[df.skipped == 0]
+    print('targets without skipped beats', len(clean) // df.method.nunique(), 'records', clean.record.nunique())
+    if len(clean):
+        analyse(clean, out, suffix='_noskip')
 
 
 def main():

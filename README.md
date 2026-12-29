@@ -7,6 +7,10 @@ repeating past beats? Data: QT Database (PhysioNet), first lead of each record, 
 - Forecast origin: the previous beat's annotated T offset. Horizon: 2 s.
 - Context: 2, 4, 6 or 12 past beats, on identical targets.
 - Baseline: mean of the last k beats, aligned on R and placed one RR interval after the last R.
+- Extra baseline (added after the first full run, so exploratory): the same template placed with the
+  median of the last k RR intervals (`template_medrr_k*`).
+- Skipped-beat check: `skipped` counts R peaks detected between the origin and the target beat.
+  `summary_noskip.csv` and `paired_noskip.csv` repeat the analysis without those targets.
 - Beat detection, alignment and peak polarity use only samples before the origin.
 - Statistics: per-record means, record bootstrap CI, Wilcoxon with Holm correction per comparison.
 
