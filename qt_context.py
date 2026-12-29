@@ -61,6 +61,15 @@ def template(past, peaks, k, rr):
     return np.mean(stack, axis=0)
 
 
+def true_peak(x, r, sign):
+    """R extremum within 40 ms of the annotated sample. For scoring only.
+
+    The annotation can sit a sample off the tip of a narrow QRS, which understates the recorded height.
+    """
+    lo, hi = max(0, r - int(.04 * FS)), min(len(x), r + int(.04 * FS) + 1)
+    return lo + int(np.argmax(sign * x[lo:hi]))
+
+
 def median_rr(peaks, k):
     """Median of the last k RR intervals."""
     return int(round(float(np.median(np.diff(peaks[-k - 1:])))))
@@ -96,7 +105,7 @@ def targets(x, beats):
         yield dict(past=past, y=x[origin:origin + H], peaks=peaks, sign=sign, rr=rr, starts=starts,
                    skipped=skipped_beats(x[offset:origin + H], origin - offset, cur['r'] - offset),
                    origin=origin, pon=pon - origin, qon=qon - origin, qoff=qoff - origin,
-                   toff=toff - origin, peak=cur['r'] - origin)
+                   toff=toff - origin, peak=true_peak(x, cur['r'], sign) - origin)
 
 
 def score(p, t):
@@ -134,7 +143,16 @@ def holm(p):
     return out
 
 
-def analyse(df, out, boot=10000, suffix='', metrics=METRICS):
+def default_pairs():
+    pairs = [(f'timesfm_k{k}', 'timesfm_k2') for k in CONTEXT_BEATS[1:]]
+    pairs += [(f'timesfm_k{k}', f'template_k{k}') for k in CONTEXT_BEATS]
+    # Added after the first full run. Kept last so the bootstrap draws above do not change.
+    pairs += [(f'timesfm_k{k}', f'template_medrr_k{k}') for k in CONTEXT_BEATS]
+    pairs += [(f'template_medrr_k{k}', f'template_k{k}') for k in CONTEXT_BEATS]
+    return pairs
+
+
+def analyse(df, out, boot=10000, suffix='', metrics=METRICS, pairs=None):
     record = df.groupby(['method', 'record'])[metrics].mean()
     summary = record.groupby('method').mean()
     if 'amp_ratio' in metrics:
@@ -142,11 +160,7 @@ def analyse(df, out, boot=10000, suffix='', metrics=METRICS):
     summary.to_csv(out / f'summary{suffix}.csv')
     rng = np.random.default_rng(0)
     rows = []
-    pairs = [(f'timesfm_k{k}', 'timesfm_k2') for k in CONTEXT_BEATS[1:]]
-    pairs += [(f'timesfm_k{k}', f'template_k{k}') for k in CONTEXT_BEATS]
-    # Added after the first full run. Kept last so the bootstrap draws above do not change.
-    pairs += [(f'timesfm_k{k}', f'template_medrr_k{k}') for k in CONTEXT_BEATS]
-    pairs += [(f'template_medrr_k{k}', f'template_k{k}') for k in CONTEXT_BEATS]
+    pairs = pairs or default_pairs()
     for new, ref in pairs:
         block = []
         for m in [m for m in metrics if m != 'amp_ratio']:
@@ -176,7 +190,8 @@ def timesfm_forecaster(path, device, batch):
     return forecast
 
 
-def run(data, out, forecast, limit=None):
+def run(data, out, forecast, limit=None, saved=None):
+    """With `saved`, re-score the forecasts in that folder's .npz files instead of forecasting."""
     out.mkdir(parents=True, exist_ok=True)
     rows, log = [], []
     names = sorted(p.stem for p in data.glob('*.q1c'))[:limit]
@@ -193,12 +208,17 @@ def run(data, out, forecast, limit=None):
             continue
         print(name, len(items), flush=True)
         preds = {}
-        for k in CONTEXT_BEATS:
+        if saved:
+            with np.load(saved / f'{name}.npz') as z:
+                assert np.array_equal(z['origin'], [t['origin'] for t in items]), name
+                preds = {m: z[m] for m in z.files if m not in ('truth', 'origin')}
+        for k in [] if saved else CONTEXT_BEATS:
             preds[f'timesfm_k{k}'] = forecast([t['past'][t['starts'][k]:] for t in items])
             preds[f'template_k{k}'] = [template(t['past'], t['peaks'], k, t['rr']) for t in items]
             preds[f'template_medrr_k{k}'] = [template(t['past'], t['peaks'], k, median_rr(t['peaks'], k))
                                              for t in items]
-        np.savez_compressed(out / f'{name}.npz', truth=np.stack([t['y'] for t in items]),
+        if not saved:
+            np.savez_compressed(out / f'{name}.npz', truth=np.stack([t['y'] for t in items]),
                             origin=[t['origin'] for t in items], **{m: np.stack(v) for m, v in preds.items()})
         for method, values in preds.items():
             for t, p in zip(items, values):
@@ -228,10 +248,14 @@ def main():
     a.add_argument('--batch', type=int, default=16)
     a.add_argument('--limit', type=int, help='first N records, for a trial run')
     a.add_argument('--download', action='store_true')
+    a.add_argument('--rescore', type=Path, help='folder with saved .npz forecasts; no model needed')
     args = a.parse_args()
     if args.download:
         wfdb.dl_database('qtdb', str(args.data))
-    run(args.data, args.out, timesfm_forecaster(args.model, args.device, args.batch), args.limit)
+    if args.rescore:
+        run(args.data, args.out, None, args.limit, saved=args.rescore)
+    else:
+        run(args.data, args.out, timesfm_forecaster(args.model, args.device, args.batch), args.limit)
 
 
 if __name__ == '__main__':

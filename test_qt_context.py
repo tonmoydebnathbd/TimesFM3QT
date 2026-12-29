@@ -44,6 +44,14 @@ def test_alignment_removes_a_pure_timing_error():
     assert s['aligned_beat_rmse'] < 1e-9 and s['aligned_beat_r'] > .999
 
 
+def test_amplitude_uses_the_true_peak_not_the_annotated_sample():
+    x, sample, symbol = synthetic()
+    shifted = [s + 1 if c == 'N' else s for s, c in zip(sample, symbol)]
+    item = list(targets(x, beats_from_annotation(shifted, symbol)))[-5]
+    s = score(item['y'], item)
+    assert s['timing_ms'] == 0 and abs(s['amp_ratio'] - 1) < 1e-9
+
+
 def test_median_rr_ignores_one_odd_interval():
     peaks = np.array([0, 200, 400, 600, 800, 1000, 1130])
     assert median_rr(peaks, 4) == 200 and median_rr(peaks, 6) == 200
@@ -63,4 +71,5 @@ if __name__ == '__main__':
     test_median_rr_ignores_one_odd_interval()
     test_skipped_beat_is_counted()
     test_alignment_removes_a_pure_timing_error()
+    test_amplitude_uses_the_true_peak_not_the_annotated_sample()
     print('ok')

@@ -28,7 +28,19 @@ python qt_context.py --download --device cpu
 Outputs are written to `results/`: `summary.csv`, `paired.csv`, `per_target.csv`, `records.csv`.
 The TimesFM-3 weights have their own licence; check it before use.
 
+## Re-score and fine-tune
+
+```bash
+python qt_context.py --rescore results --out results_fixed
+python finetune.py --methods head lora full
+```
+
+R amplitude, timing and aligned scores now use the true R extremum, not the annotated sample.
+Add `--run-folds 0 1 2 3 4` to test every record once; one fold tests about a fifth of them.
+
 ## Results
+
+**Outdated:** computed before the R-peak scoring fix. Re-score before citing amplitude or timing.
 
 QT Database: 2,920 targets from 97 of 105 records (8 had no eligible target). Means over records;
 amplitude ratio is the median (1 is ideal).
