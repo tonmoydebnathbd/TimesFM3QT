@@ -1,0 +1,42 @@
+# Research plan (draft, to be finalised after stage 1)
+
+## Question
+A frozen time-series foundation model flattens the QRS when the past rhythm is irregular.
+Can this be repaired without training, and does the repaired forecast beat a beat template?
+
+## What we already have
+- All 97 records: TimesFM has worse QRS shape than the template, and more past beats make it worse.
+- Probe: with 12 past beats, R height falls as rhythm jitter rises. With 2 beats it does not.
+- Fold 0 only: fine-tuning with pinball loss degraded shape.
+These motivate the study. They do not yet make a paper with a positive contribution.
+
+## Candidate contribution
+Separate timing from shape: regularise the past rhythm before the model sees it, then place the
+forecast beat at a separately predicted R time. No training, past data only.
+Whether this works is unknown.
+
+## Stages and gates
+Records are split alternately into dev and confirm. All 97 were inspected in earlier work, so
+"confirm" is weaker than a truly unseen test set.
+
+| Stage | Work | Pass condition (decided now) |
+| --- | --- | --- |
+| 1 | `reshape_study.py`: does regularising repair shape? | `regular_placed_k12` lowers `aligned_qrs_rmse` against `raw_placed_k12`, Holm p < .05, on dev and confirm |
+| 2 | Same run: does it beat the median-beat template? | `regular_placed` or `hybrid` lowers `aligned_beat_rmse` against `median`, 95 % CI below 0, on dev and confirm |
+| 3 | Timing: R-time interval from past RR (conformal), coverage and width | Calibrated on held-out records; no claim of better point timing |
+| 4 | Confirm on a database not derived from QTDB's sources; repeat with a second foundation model | Stage 1 and 2 conclusions hold |
+
+Stage 3 and 4 code is written only after stages 1 and 2 are decided.
+
+## What each outcome allows
+| Stage 1 | Stage 2 | Paper |
+| --- | --- | --- |
+| pass | pass | Method: training-free rhythm regularisation for beat forecasting |
+| pass | fail | Mechanism: why foundation models blur beats, shown by an intervention; templates still win |
+| fail | either | The rhythm explanation is incomplete. Do not build the paper on it; revisit the question |
+
+## Before any novelty claim
+Search for prior work on: rhythm or period normalisation before forecasting, beat-synchronous ECG
+forecasting, phase/amplitude separation (time warping), and shift-tolerant losses.
+Time warping of quasi-periodic signals is an established idea, so novelty may lie only in its use
+with a foundation model and in the diagnosis.

@@ -2,6 +2,7 @@
 import numpy as np
 
 from qt_context import FS, H, CONTEXT_BEATS, beats_from_annotation, median_rr, score, targets, template
+from reshape_study import regularise
 
 
 def synthetic(n=40, rr=200):
@@ -65,8 +66,20 @@ def test_skipped_beat_is_counted():
     assert sorted(t['skipped'] for t in targets(x, missing))[-2:] == [0, 1]
 
 
+def test_regularise_evens_the_rhythm_and_keeps_the_beats():
+    peaks = np.array([100, 300, 520, 690, 900, 1090, 1300])
+    past = np.zeros(1400)
+    for p in peaks:
+        past += np.exp(-.5 * ((np.arange(len(past)) - p) / 3) ** 2)
+    out = regularise(past, 50, peaks, 6)
+    found = np.flatnonzero((out[1:-1] > out[:-2]) & (out[1:-1] >= out[2:]) & (out[1:-1] > .5)) + 1
+    assert np.all(np.diff(found[-6:]) == median_rr(peaks, 6)) and np.allclose(out[found], 1, atol=1e-6)
+    assert np.array_equal(out[-100:], past[-100:])
+
+
 if __name__ == '__main__':
     test_periodic_template_is_exact()
+    test_regularise_evens_the_rhythm_and_keeps_the_beats()
     test_past_does_not_depend_on_future()
     test_median_rr_ignores_one_odd_interval()
     test_skipped_beat_is_counted()
