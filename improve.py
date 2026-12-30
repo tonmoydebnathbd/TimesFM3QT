@@ -8,6 +8,9 @@ median-beat template. Choose on --split dev; test the chosen arm once on --split
     residual     median template + forecast of what the template misses in the past
     blend        average of regular and the median template (no extra forecasts)
     *_rrfm       next R time forecast by the model from the past RR intervals
+    median_rrar  the same from a ridge autoregression on those intervals (simple baseline)
+    median_rr8   the same from the mean of the last 8 intervals (simple baseline)
+    residual_rrfm  the two dev winners together; the arm to test on confirm
 
 Backends: timesfm (TimesFM-3) or chronos (Chronos-2, `pip install chronos-forecasting`).
 Result files carry both names, e.g. results_improve/chronos/dev/paired_chronos_dev.csv.
@@ -23,7 +26,9 @@ from explain import diagnose_beat, records
 from reshape_study import METRICS, expected_r, median_template, place, regularise
 
 K, LONG = 12, 24
-ARMS = ['regular', 'long', 'residual', 'blend', 'median_rrfm', 'regular_rrfm']
+SHAPE_ARMS = ['regular', 'long', 'residual', 'blend', 'residual_rrfm']
+TIMING_ARMS = ['median_rrfm', 'regular_rrfm', 'residual_rrfm', 'median_rrar', 'median_rr8']
+ARMS = list(dict.fromkeys(SHAPE_ARMS + TIMING_ARMS))
 
 
 def long_past(t):
@@ -42,6 +47,18 @@ def residual_past(t):
     beat = np.median([t['past'][np.clip(r + u, 0, len(t['past']) - 1)] for r in peaks[-K:]], axis=0)
     out = x - beat[(np.arange(len(x)) - first + before) % rr]
     return out[max(0, first - before):]
+
+
+def ar_interval(intervals, order=3, ridge=.01):
+    """Next RR interval from a ridge autoregression fitted to this past only."""
+    middle = np.median(intervals)
+    d = intervals - middle
+    if len(d) < 2 * order + 2:
+        return middle
+    x = np.stack([d[i - order:i] for i in range(order, len(d))])
+    y = d[order:]
+    w = np.linalg.solve(x.T @ x + (ridge * len(y) * d.var() + 1e-9) * np.eye(order), x.T @ y)
+    return middle + w @ d[-order:]
 
 
 def make_forecaster(backend, model, device, batch):
@@ -100,18 +117,30 @@ def run(data, out, forecast, split, reuse=None):
             assert len(reg) == q.H, 'saved forecasts do not match these targets'
             med, placed, at = median_template(t, K), place(reg, t, K), expected_r(t, K)
             usual = q.median_rr(t['peaks'], K)
-            guess = int(round(float(np.clip(next_rr[0], .5 * usual, 1.5 * usual))))
-            move = guess - usual
-            later = np.clip(np.arange(q.H) - move, 0, q.H - 1)
-            u = len(t['past']) + np.arange(q.H) - (t['peaks'][-1] + guess)
+            intervals = np.diff(t['peaks']).astype(float)
+
+            def limit(value):
+                return int(round(float(np.clip(value, .5 * usual, 1.5 * usual))))
+
+            def shifted(values, interval):              # move a forecast to a new R time
+                return values[np.clip(np.arange(q.H) - (interval - usual), 0, q.H - 1)]
+
+            def beat_at(interval):                      # median template at a new R time
+                u = len(t['past']) + np.arange(q.H) - (t['peaks'][-1] + interval)
+                return np.median([t['past'][np.clip(r + u, 0, len(t['past']) - 1)]
+                                  for r in t['peaks'][-K:]], axis=0)
+
+            guess = limit(next_rr[0])
             preds['median'].append(med)
             preds['regular'].append(placed)
             preds['long'].append(place(lng, t, K))
             preds['residual'].append(med + res)
             preds['blend'].append(.5 * (med + placed))
-            preds['median_rrfm'].append(np.median(
-                [t['past'][np.clip(r + u, 0, len(t['past']) - 1)] for r in t['peaks'][-K:]], axis=0))
-            preds['regular_rrfm'].append(placed[later])
+            preds['median_rrfm'].append(beat_at(guess))
+            preds['regular_rrfm'].append(shifted(placed, guess))
+            preds['residual_rrfm'].append(shifted(med + res, guess))
+            preds['median_rrar'].append(beat_at(limit(ar_interval(intervals))))
+            preds['median_rr8'].append(beat_at(limit(intervals[-8:].mean())))
         for method, values in preds.items():
             for t, p in zip(items, values):
                 s = diagnose_beat(p, t)
@@ -122,16 +151,21 @@ def run(data, out, forecast, split, reuse=None):
 
 
 def pairs():
-    return [(m, 'median') for m in ARMS] + [(m, 'regular') for m in ['long', 'residual', 'blend']]
+    return ([(m, 'median') for m in ARMS] + [(m, 'regular') for m in ['long', 'residual', 'blend']]
+            + [('median_rrfm', 'median_rrar'), ('median_rrfm', 'median_rr8')])
 
 
 def verdict(table):
     """The two gates, read from the paired table. Lower is better for both metrics."""
-    for metric, label, arms in [('aligned_beat_rmse', 'shape', ARMS[:4]), ('timing_ms', 'timing', ARMS[4:])]:
+    for metric, label, arms in [('aligned_beat_rmse', 'shape', SHAPE_ARMS), ('timing_ms', 'timing', TIMING_ARMS)]:
         rows = table[(table.reference == 'median') & (table.metric == metric) & table.new.isin(arms)]
         for r in rows.itertuples():
             print(f'{label:6} {r.new:13} {r.mean_diff:+.4f} [{r.ci_low:+.4f}, {r.ci_high:+.4f}]',
                   'PASS' if r.ci_high < 0 else 'fail')
+    print('\nModel against simple RR baselines, timing in ms')
+    for r in table[(table.new == 'median_rrfm') & (table.metric == 'timing_ms')
+                   & (table.reference != 'median')].itertuples():
+        print(f'  vs {r.reference:12} {r.mean_diff:+.2f} [{r.ci_low:+.2f}, {r.ci_high:+.2f}]')
 
 
 def main():

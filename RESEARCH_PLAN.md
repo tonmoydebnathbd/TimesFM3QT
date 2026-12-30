@@ -39,6 +39,11 @@ Arms are compared with the median-beat template on dev. Shape passes if `aligned
 with the 95 % CI below 0; timing passes if `timing_ms` is. Among passing arms the one with the lowest
 error is run once on confirm. Passing on dev only is not a result.
 
+### Frozen before confirm (chosen from dev results, both models)
+Arm: `residual_rrfm`. It passes on confirm only if, against `median`, both `aligned_beat_rmse` and
+`timing_ms` are lower with the 95 % CI below 0. A claim that the foundation model forecasts timing
+better than simple methods also needs `median_rrfm` below `median_rrar` and `median_rr8`.
+
 ## What each outcome allows
 | Stage 1 | Stage 2 | Paper |
 | --- | --- | --- |
