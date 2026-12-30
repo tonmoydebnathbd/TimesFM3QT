@@ -10,6 +10,7 @@ median-beat template. Choose on --split dev; test the chosen arm once on --split
     *_rrfm       next R time forecast by the model from the past RR intervals
     median_rrar  the same from a ridge autoregression on those intervals (simple baseline)
     median_rr8   the same from the mean of the last 8 intervals (simple baseline)
+    median_rrlast  the same from the last interval (added after the nsr2db results)
     residual_rrfm  the two dev winners together; the arm to test on confirm
 
 Backends: timesfm (TimesFM-3) or chronos (Chronos-2, `pip install chronos-forecasting`).
@@ -27,7 +28,7 @@ from reshape_study import METRICS, expected_r, median_template, place, regularis
 
 K, LONG = 12, 24
 SHAPE_ARMS = ['regular', 'long', 'residual', 'blend', 'residual_rrfm']
-TIMING_ARMS = ['median_rrfm', 'regular_rrfm', 'residual_rrfm', 'median_rrar', 'median_rr8']
+TIMING_ARMS = ['median_rrfm', 'regular_rrfm', 'residual_rrfm', 'median_rrar', 'median_rr8', 'median_rrlast']
 ARMS = list(dict.fromkeys(SHAPE_ARMS + TIMING_ARMS))
 
 
@@ -141,6 +142,7 @@ def run(data, out, forecast, split, reuse=None):
             preds['residual_rrfm'].append(shifted(med + res, guess))
             preds['median_rrar'].append(beat_at(limit(ar_interval(intervals))))
             preds['median_rr8'].append(beat_at(limit(intervals[-8:].mean())))
+            preds['median_rrlast'].append(beat_at(limit(intervals[-1])))
         for method, values in preds.items():
             for t, p in zip(items, values):
                 s = diagnose_beat(p, t)
@@ -152,7 +154,8 @@ def run(data, out, forecast, split, reuse=None):
 
 def pairs():
     return ([(m, 'median') for m in ARMS] + [(m, 'regular') for m in ['long', 'residual', 'blend']]
-            + [('median_rrfm', 'median_rrar'), ('median_rrfm', 'median_rr8')])
+            + [('median_rrfm', 'median_rrar'), ('median_rrfm', 'median_rr8'),
+               ('median_rrfm', 'median_rrlast')])
 
 
 def verdict(table):

@@ -9,6 +9,9 @@ fitted to the window (ar3, ar8), and `pooled`: a ridge regression on the last 16
 on the other half of the records. `pooled` has seen RR data; the foundation model has not been
 trained on it as far as we know, so it is the hardest baseline.
 
+Added after the first results, to make the test harder (`last` was the best baseline): the same
+autoregressions and pooled ridge on successive differences (dar3, dar8, pooled_diff).
+
 Decided before running: the model passes a context length only if its mean absolute error is
 lower than that of every baseline, with the 95 % bootstrap CI of each difference below 0.
 """
@@ -72,7 +75,8 @@ def fit_pooled(x, y, penalty=1e3):
 
 def simple(past):
     return dict(last=past[-1], median=np.median(past), mean8=past[-8:].mean(), median8=np.median(past[-8:]),
-                ar3=ar_interval(past, 3), ar8=ar_interval(past, 8))
+                ar3=ar_interval(past, 3), ar8=ar_interval(past, 8),
+                dar3=past[-1] + ar_interval(np.diff(past), 3), dar8=past[-1] + ar_interval(np.diff(past), 8))
 
 
 def run(folder, out, forecast, count):
@@ -93,6 +97,10 @@ def run(folder, out, forecast, count):
                   for (_, rr, picks), ps in zip(data, pasts)]
         pooled = {half: fit_pooled(np.concatenate(feats[1 - half::2]), np.concatenate(change[1 - half::2]))
                   for half in (0, 1)}                          # trained on the other half
+        dfeats = [np.stack([lags(np.diff(p)) for p in ps]) for ps in pasts]
+        step = [np.array([rr[i] - p[-1] for i, p in zip(picks, ps)]) for (_, rr, picks), ps in zip(data, pasts)]
+        pooled_diff = {half: fit_pooled(np.concatenate(dfeats[1 - half::2]), np.concatenate(step[1 - half::2]))
+                       for half in (0, 1)}
         for n, ((name, rr, picks), ps) in enumerate(zip(data, pasts)):
             cache = out / 'forecasts' / f'{name}_{seconds}s_{count}.npy'
             if cache.exists():
@@ -102,9 +110,9 @@ def run(folder, out, forecast, count):
                 cache.parent.mkdir(parents=True, exist_ok=True)
                 np.save(cache, model)
             assert len(model) == len(picks), cache
-            other = feats[n] @ pooled[n % 2]
-            for i, p, m, extra in zip(picks, ps, model, other):
-                guesses = dict(simple(p), model=m, pooled=np.median(p) + extra)
+            other, stepped = feats[n] @ pooled[n % 2], dfeats[n] @ pooled_diff[n % 2]
+            for i, p, m, extra, change_ms in zip(picks, ps, model, other, stepped):
+                guesses = dict(simple(p), model=m, pooled=np.median(p) + extra, pooled_diff=p[-1] + change_ms)
                 for method, g in guesses.items():
                     error = abs(float(np.clip(g, *LIMITS_MS)) - rr[i])
                     rows.append(dict(record=name, context_s=seconds, method=method, mae_ms=error,
