@@ -76,6 +76,12 @@ def test_regularise_evens_the_rhythm_and_keeps_the_beats():
     assert np.all(np.diff(found[-6:]) == median_rr(peaks, 6)) and np.allclose(out[found], 1, atol=1e-6)
     assert np.array_equal(out[-100:], past[-100:])
 
+    # The sham resamples the same way but keeps the same set of uneven intervals.
+    sham = regularise(past, 50, peaks, 6, sham=True)
+    moved = np.flatnonzero((sham[1:-1] > sham[:-2]) & (sham[1:-1] >= sham[2:]) & (sham[1:-1] > .5)) + 1
+    assert len(sham) == len(past) - 50
+    assert np.array_equal(np.diff(moved[-6:]), np.roll(np.diff(peaks[-6:]), 1))
+
 
 if __name__ == '__main__':
     test_periodic_template_is_exact()

@@ -9,6 +9,11 @@ only in shape. Run qt_context.py first: its .npz files supply the raw forecasts 
     regular_placed   the same, R moved to the predicted R time
     hybrid           median template around the QRS, regular_placed elsewhere
 
+With --sham, a control is added: the same resampling, but each RR interval takes the length of
+the one before it (cyclically), so the rhythm stays irregular. If regularising helps because the
+rhythm becomes even, not because samples were resampled, sham forecasts should stay flat.
+Outputs for the control go to <out>/sham/, leaving the main tables untouched.
+
 Everything a forecast uses comes from before the forecast origin.
 """
 import argparse
@@ -26,8 +31,10 @@ METRICS = ['timing_ms', 'amp_err_mv', 'amp_ratio', 'beat_rmse', 'aligned_qrs_rms
 QRS_HALF, RAMP = 15, 10     # hybrid: template within 60 ms of R, then a 40 ms crossfade
 
 
-def regularise(past, start, peaks, k):
+def regularise(past, start, peaks, k, sham=False):
     """past[start:] with every RR between the last k R peaks set to the median RR.
+
+    With sham=True the intervals are instead set to their own lengths rotated by one.
 
     Only the middle of each interval is resampled. The first half (QRS, T) and the last 30 %
     (P, PR) keep their samples, as does everything before the first and after the last of them.
@@ -35,11 +42,12 @@ def regularise(past, start, peaks, k):
     ctx, rr = past[start:], q.median_rr(peaks, k)
     marks = peaks[-k:] - start
     out = [ctx[:marks[0]]]
-    for a, b in zip(marks, marks[1:]):
+    lengths = np.roll(np.diff(marks), 1) if sham else np.full(len(marks) - 1, rr)
+    for a, b, m in zip(marks, marks[1:], lengths):
         n = b - a
-        head, tail = int(.5 * min(n, rr)), int(.3 * min(n, rr))
+        head, tail = int(.5 * min(n, m)), int(.3 * min(n, m))
         middle = ctx[a + head:b - tail]
-        stretched = np.interp(np.linspace(0, len(middle) - 1, rr - head - tail), np.arange(len(middle)), middle)
+        stretched = np.interp(np.linspace(0, len(middle) - 1, m - head - tail), np.arange(len(middle)), middle)
         out += [ctx[a:a + head], stretched, ctx[b - tail:b]]
     return np.concatenate(out + [ctx[marks[-1]:]])
 
@@ -68,7 +76,7 @@ def hybrid(template, model, at):
     return w * template + (1 - w) * model
 
 
-def run(data, results, out, forecast):
+def run(data, results, out, forecast, sham=False):
     rows = []
     for i, (name, items) in enumerate(records(data)):
         with np.load(results / f'{name}.npz') as z:
@@ -76,15 +84,23 @@ def run(data, results, out, forecast):
             raw = {m: z[m] for m in z.files if m not in ('truth', 'origin')}
         preds = {'raw_placed_k2': [place(p, t, 2) for t, p in zip(items, raw['timesfm_k2'])]}
         for k in REGULAR_BEATS:
-            cache = out / 'forecasts' / f'{name}_k{k}.npy'      # lets an interrupted run resume
-            if cache.exists():
-                regular = np.load(cache)
-                assert len(regular) == len(items), cache
-            else:
-                regular = np.stack(forecast([regularise(t['past'], t['starts'][k], t['peaks'], k)
-                                             for t in items]))
+            def reshaped(tag, is_sham):
+                cache = out / 'forecasts' / f'{name}_{tag}k{k}.npy'    # lets an interrupted run resume
+                if cache.exists():
+                    values = np.load(cache)
+                    assert len(values) == len(items), cache
+                    return values
+                values = np.stack(forecast([regularise(t['past'], t['starts'][k], t['peaks'], k, is_sham)
+                                            for t in items]))
                 cache.parent.mkdir(exist_ok=True)
-                np.save(cache, regular)
+                np.save(cache, values)
+                return values
+
+            regular = reshaped('', False)
+            if sham:
+                shammed = reshaped('sham_', True)
+                preds.update({f'sham_k{k}': shammed,
+                              f'sham_placed_k{k}': [place(p, t, k) for t, p in zip(items, shammed)]})
             median = [median_template(t, k) for t in items]
             placed = [place(p, t, k) for t, p in zip(items, regular)]
             preds.update({f'template_medrr_k{k}': raw[f'template_medrr_k{k}'], f'median_k{k}': median,
@@ -112,6 +128,15 @@ def pairs():
     return out
 
 
+def sham_pairs():
+    """A separate Holm family, so adding the control does not change the main comparisons."""
+    out = []
+    for k in REGULAR_BEATS:
+        out += [(f'regular_placed_k{k}', f'sham_placed_k{k}'),     # gate: is evenness what helps?
+                (f'sham_placed_k{k}', f'raw_placed_k{k}')]         # what resampling alone does
+    return out
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--data', type=Path, default=Path('data/qtdb'))
@@ -120,14 +145,19 @@ def main():
     a.add_argument('--model', default='google/timesfm-3.0-pytorch')
     a.add_argument('--device', default='cpu')
     a.add_argument('--batch', type=int, default=16)
+    a.add_argument('--sham', action='store_true', help='add the irregular-rhythm resampling control')
     args = a.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    df = run(args.data, args.results, args.out, q.timesfm_forecaster(args.model, args.device, args.batch))
+    df = run(args.data, args.results, args.out, q.timesfm_forecaster(args.model, args.device, args.batch),
+             args.sham)
     df.to_csv(args.out / 'per_target.csv', index=False)
     for split, part in df.groupby('split'):
         print(f'\n== {split}: {part.record.nunique()} records')
         (args.out / split).mkdir(exist_ok=True)
-        q.analyse(part, args.out / split, metrics=METRICS, pairs=pairs())
+        q.analyse(part[~part.method.str.startswith('sham')], args.out / split, metrics=METRICS, pairs=pairs())
+        if args.sham:
+            (args.out / 'sham' / split).mkdir(parents=True, exist_ok=True)
+            q.analyse(part, args.out / 'sham' / split, metrics=METRICS, pairs=sham_pairs())
 
 
 if __name__ == '__main__':

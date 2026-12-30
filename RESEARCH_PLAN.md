@@ -28,6 +28,12 @@ Records are split alternately into dev and confirm. All 97 were inspected in ear
 
 Stage 3 and 4 code is written only after stages 1 and 2 are decided.
 
+## Sham control (added after stage 1 and 2 results)
+`reshape_study.py --sham` resamples the past the same way but keeps the rhythm irregular.
+Pass condition, decided before running it: `regular_placed_k12` has lower `aligned_qrs_rmse` than
+`sham_placed_k12`, Holm p < .05, on dev and confirm. If it fails, the recovery cannot be attributed
+to even spacing.
+
 ## What each outcome allows
 | Stage 1 | Stage 2 | Paper |
 | --- | --- | --- |
