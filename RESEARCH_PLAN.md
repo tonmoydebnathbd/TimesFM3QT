@@ -44,6 +44,12 @@ Arm: `residual_rrfm`. It passes on confirm only if, against `median`, both `alig
 `timing_ms` are lower with the 95 % CI below 0. A claim that the foundation model forecasts timing
 better than simple methods also needs `median_rrfm` below `median_rrar` and `median_rr8`.
 
+## Independent timing test (`rr_study.py`)
+Run on nsr2db beat annotations, both models. The model passes a context length only if its mean
+absolute next-interval error is below every baseline (including a ridge model trained on the other
+half of the records), with each 95 % CI below 0. 30 s matches the beat study and is the primary
+condition; 300 s is secondary. Settings are not changed after seeing results.
+
 ## What each outcome allows
 | Stage 1 | Stage 2 | Paper |
 | --- | --- | --- |

@@ -4,6 +4,7 @@ import numpy as np
 from qt_context import FS, H, CONTEXT_BEATS, beats_from_annotation, median_rr, score, targets, template
 from improve import residual_past
 from reshape_study import regularise
+from rr_study import past_of, windows
 
 
 def synthetic(n=40, rr=200):
@@ -90,8 +91,17 @@ def test_residual_of_a_periodic_past_is_nearly_zero():
     assert np.abs(residual_past(item)).max() < .02
 
 
+def test_rr_past_never_includes_the_target():
+    rr = np.arange(600, 1100, dtype=float)
+    normal = np.ones(len(rr), bool)
+    for i in windows(rr, normal, 20):
+        past = past_of(rr, i, 30)
+        assert past[-1] == rr[i - 1] and past.sum() <= 30_000 + rr[i - 1] and past.max() < rr[i]
+
+
 if __name__ == '__main__':
     test_periodic_template_is_exact()
+    test_rr_past_never_includes_the_target()
     test_residual_of_a_periodic_past_is_nearly_zero()
     test_regularise_evens_the_rhythm_and_keeps_the_beats()
     test_past_does_not_depend_on_future()
