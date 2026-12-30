@@ -34,6 +34,11 @@ Pass condition, decided before running it: `regular_placed_k12` has lower `align
 `sham_placed_k12`, Holm p < .05, on dev and confirm. If it fails, the recovery cannot be attributed
 to even spacing.
 
+## Improvement experiment (`improve.py`)
+Arms are compared with the median-beat template on dev. Shape passes if `aligned_beat_rmse` is lower
+with the 95 % CI below 0; timing passes if `timing_ms` is. Among passing arms the one with the lowest
+error is run once on confirm. Passing on dev only is not a result.
+
 ## What each outcome allows
 | Stage 1 | Stage 2 | Paper |
 | --- | --- | --- |

@@ -2,6 +2,7 @@
 import numpy as np
 
 from qt_context import FS, H, CONTEXT_BEATS, beats_from_annotation, median_rr, score, targets, template
+from improve import residual_past
 from reshape_study import regularise
 
 
@@ -83,8 +84,15 @@ def test_regularise_evens_the_rhythm_and_keeps_the_beats():
     assert np.array_equal(np.diff(moved[-6:]), np.roll(np.diff(peaks[-6:]), 1))
 
 
+def test_residual_of_a_periodic_past_is_nearly_zero():
+    x, sample, symbol = synthetic()
+    item = list(targets(x, beats_from_annotation(sample, symbol)))[-5]
+    assert np.abs(residual_past(item)).max() < .02
+
+
 if __name__ == '__main__':
     test_periodic_template_is_exact()
+    test_residual_of_a_periodic_past_is_nearly_zero()
     test_regularise_evens_the_rhythm_and_keeps_the_beats()
     test_past_does_not_depend_on_future()
     test_median_rr_ignores_one_odd_interval()

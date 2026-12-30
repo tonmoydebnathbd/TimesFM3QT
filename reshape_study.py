@@ -31,7 +31,7 @@ METRICS = ['timing_ms', 'amp_err_mv', 'amp_ratio', 'beat_rmse', 'aligned_qrs_rms
 QRS_HALF, RAMP = 15, 10     # hybrid: template within 60 ms of R, then a 40 ms crossfade
 
 
-def regularise(past, start, peaks, k, sham=False):
+def regularise(past, start, peaks, k, sham=False, rr=None):
     """past[start:] with every RR between the last k R peaks set to the median RR.
 
     With sham=True the intervals are instead set to their own lengths rotated by one.
@@ -39,7 +39,7 @@ def regularise(past, start, peaks, k, sham=False):
     Only the middle of each interval is resampled. The first half (QRS, T) and the last 30 %
     (P, PR) keep their samples, as does everything before the first and after the last of them.
     """
-    ctx, rr = past[start:], q.median_rr(peaks, k)
+    ctx, rr = past[start:], rr or q.median_rr(peaks, k)
     marks = peaks[-k:] - start
     out = [ctx[:marks[0]]]
     lengths = np.roll(np.diff(marks), 1) if sham else np.full(len(marks) - 1, rr)
