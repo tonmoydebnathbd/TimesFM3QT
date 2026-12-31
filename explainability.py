@@ -229,27 +229,34 @@ def run_figure(targets, picked, args, out):
     shap = pd.read_csv(out / f'shap_summary_{args.backend}.csv')
     occl = pd.read_csv(out / f'occlusion_summary_{args.backend}.csv')
     s = lambda v: np.arange(len(v)) / q.FS
-    fig, ax = plt.subplots(3, 2, figsize=(7.2, 6), constrained_layout=True)
-    for row, (label, mask, p) in enumerate([('unchanged', 0, forecasts[0]), ('evenly spaced', full - 1, forecasts[-1])]):
-        past = evened(t, mask)[0]
-        ax[row, 0].plot(s(past), past, 'k', lw=.7)
-        ax[row, 0].set_title(f'Input, {label}', fontsize=9)
-        ax[row, 1].plot(s(t['y']), t['y'], color='0.6', lw=.8, label='recorded')
-        ax[row, 1].plot(s(p), place(p, t, K), 'C3', lw=.8, label='forecast, R time aligned')
-        ax[row, 1].set_title(f'Next 2 s, {label}', fontsize=9)
-    ax[0, 1].legend(fontsize=7)
-    ax[2, 0].bar(shap.intervals_ago, shap['shap'], yerr=[shap['shap'] - shap.ci_low, shap.ci_high - shap['shap']])
-    ax[2, 0].set_title('SHAP: R height gain from evening', fontsize=9)
-    ax[2, 0].set_xlabel('intervals before forecast')
+    fig, (wave, bars, heat) = plt.subplots(1, 3, figsize=(7.2, 2.4), constrained_layout=True,
+                                           gridspec_kw=dict(width_ratios=[1.5, 1, 1.1]))
+    wave.plot(s(t['y']), t['y'], color='0.65', lw=.8, label='recorded')
+    for p, colour, label in [(forecasts[0], 'C3', 'unchanged input'), (forecasts[-1], 'C0', 'evenly spaced input')]:
+        wave.plot(s(p), place(p, t, K), colour, lw=.8, label=label)
+    wave.set_title('(a) Example forecast', fontsize=8)
+    wave.set_xlabel('s (forecasts placed at predicted R time)')
+    wave.set_ylabel('mV')
+    wave.set_ylim(top=wave.get_ylim()[1] + .5 * np.ptp(wave.get_ylim()))        # room for the legend
+    wave.legend(fontsize=6, loc='upper center', ncol=2, frameon=False)
+    bars.bar(shap.intervals_ago, shap['shap'], yerr=[shap['shap'] - shap.ci_low, shap.ci_high - shap['shap']])
+    bars.set_title('(b) SHAP: gain from evening', fontsize=8)
+    bars.set_xticks(shap.intervals_ago)
+    bars.set_xlabel('intervals before forecast')
+    bars.set_ylabel('R height gain')
     part = occl[occl.input == 'unchanged'].pivot(index='part', columns='beats_ago', values='drop').loc[PARTS]
     part = part[part.columns[::-1]]
     limit = np.abs(part.to_numpy()).max() or 1
-    image = ax[2, 1].imshow(part, cmap='RdBu_r', vmin=-limit, vmax=limit, aspect='auto')
-    ax[2, 1].set_xticks(range(K), part.columns)
-    ax[2, 1].set_yticks(range(len(PARTS)), PARTS)
-    ax[2, 1].set_xlabel('beats before forecast')
-    ax[2, 1].set_title('Occlusion: drop in R height', fontsize=9)
-    fig.colorbar(image, ax=ax[2, 1])
+    image = heat.imshow(part, cmap='RdBu_r', vmin=-limit, vmax=limit, aspect='auto')
+    heat.set_xticks(range(K), part.columns)
+    heat.set_yticks(range(len(PARTS)), PARTS)
+    heat.set_xlabel('beats before forecast')
+    heat.set_title('(c) Occlusion: R height drop', fontsize=8)
+    fig.colorbar(image, ax=heat)
+    for axis in fig.axes:
+        axis.tick_params(labelsize=6)
+        axis.xaxis.label.set_size(7)
+        axis.yaxis.label.set_size(7)
     for extension in ['png', 'pdf']:
         fig.savefig(out / f'figure_{args.backend}.{extension}', dpi=300)
     print(f'\nfigure: record {name}, forecast origin {t["origin"]}')
@@ -266,11 +273,15 @@ def main():
     a.add_argument('--device', default='cpu')
     a.add_argument('--batch', type=int, default=16)
     a.add_argument('--targets', type=int, default=100, help='sample size for shap and occlusion')
+    a.add_argument('--figure-only', action='store_true', help='redraw from saved outputs; no model needed')
     args = a.parse_args()
     out = args.out / args.backend
     out.mkdir(parents=True, exist_ok=True)
     targets = dict(records(args.data))
     picked = sample(targets, args.targets)
+    if args.figure_only:
+        run_figure(targets, picked, args, out)
+        return
     run_blur(targets, args, out)
     if args.backend == 'chronos':
         from improve import make_forecaster
