@@ -15,6 +15,10 @@ rhythm becomes even, not because samples were resampled, sham forecasts should s
 Outputs for the control go to <out>/sham/, leaving the main tables untouched.
 
 Everything a forecast uses comes from before the forecast origin.
+
+--backend chronos repeats the study with Chronos-2. Its forecasts and tables go to <out>/chronos/
+with _chronos in the table names, so they cannot be confused with the TimesFM ones. qt_context.py
+saved no Chronos forecasts, so the unmodified past is forecast here as well.
 """
 import argparse
 from pathlib import Path
@@ -76,25 +80,34 @@ def hybrid(template, model, at):
     return w * template + (1 - w) * model
 
 
-def run(data, results, out, forecast, sham=False):
+def run(data, results, out, forecast, sham=False, own_raw=False):
     rows = []
     for i, (name, items) in enumerate(records(data)):
         with np.load(results / f'{name}.npz') as z:
             assert np.array_equal(z['origin'], [t['origin'] for t in items]), name
             raw = {m: z[m] for m in z.files if m not in ('truth', 'origin')}
-        preds = {'raw_placed_k2': [place(p, t, 2) for t, p in zip(items, raw['timesfm_k2'])]}
+
+        def cached(tag, contexts):
+            path = out / 'forecasts' / f'{name}_{tag}.npy'         # lets an interrupted run resume
+            if path.exists():
+                values = np.load(path)
+                assert len(values) == len(items), path
+                return values
+            values = np.stack(forecast(contexts))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            np.save(path, values)
+            return values
+
+        def unmodified(k):              # the saved TimesFM forecast, or this backend's own
+            if not own_raw:
+                return raw[f'timesfm_k{k}']
+            return cached(f'raw_k{k}', [t['past'][t['starts'][k]:] for t in items])
+
+        preds = {'raw_placed_k2': [place(p, t, 2) for t, p in zip(items, unmodified(2))]}
         for k in REGULAR_BEATS:
             def reshaped(tag, is_sham):
-                cache = out / 'forecasts' / f'{name}_{tag}k{k}.npy'    # lets an interrupted run resume
-                if cache.exists():
-                    values = np.load(cache)
-                    assert len(values) == len(items), cache
-                    return values
-                values = np.stack(forecast([regularise(t['past'], t['starts'][k], t['peaks'], k, is_sham)
-                                            for t in items]))
-                cache.parent.mkdir(exist_ok=True)
-                np.save(cache, values)
-                return values
+                return cached(f'{tag}k{k}', [regularise(t['past'], t['starts'][k], t['peaks'], k, is_sham)
+                                             for t in items])
 
             regular = reshaped('', False)
             if sham:
@@ -103,9 +116,10 @@ def run(data, results, out, forecast, sham=False):
                               f'sham_placed_k{k}': [place(p, t, k) for t, p in zip(items, shammed)]})
             median = [median_template(t, k) for t in items]
             placed = [place(p, t, k) for t, p in zip(items, regular)]
+            plain = unmodified(k)
             preds.update({f'template_medrr_k{k}': raw[f'template_medrr_k{k}'], f'median_k{k}': median,
-                          f'raw_k{k}': raw[f'timesfm_k{k}'],
-                          f'raw_placed_k{k}': [place(p, t, k) for t, p in zip(items, raw[f'timesfm_k{k}'])],
+                          f'raw_k{k}': plain,
+                          f'raw_placed_k{k}': [place(p, t, k) for t, p in zip(items, plain)],
                           f'regular_k{k}': regular, f'regular_placed_k{k}': placed,
                           f'hybrid_k{k}': [hybrid(m, p, expected_r(t, k))
                                            for t, m, p in zip(items, median, placed)]})
@@ -142,22 +156,31 @@ def main():
     a.add_argument('--data', type=Path, default=Path('data/qtdb'))
     a.add_argument('--results', type=Path, default=Path('results'))
     a.add_argument('--out', type=Path, default=Path('results_reshape'))
-    a.add_argument('--model', default='google/timesfm-3.0-pytorch')
+    a.add_argument('--backend', choices=['timesfm', 'chronos'], default='timesfm')
+    a.add_argument('--model', help='default: TimesFM 3.0 or Chronos-2, matching --backend')
     a.add_argument('--device', default='cpu')
     a.add_argument('--batch', type=int, default=16)
     a.add_argument('--sham', action='store_true', help='add the irregular-rhythm resampling control')
     args = a.parse_args()
+    suffix = ''
+    if args.backend == 'chronos':
+        from improve import make_forecaster            # here, because improve.py imports this module
+        args.out, suffix = args.out / 'chronos', '_chronos'
+        chronos = make_forecaster('chronos', args.model, args.device, args.batch)
+        forecast = lambda contexts: chronos(contexts, q.H)
+    else:
+        forecast = q.timesfm_forecaster(args.model or 'google/timesfm-3.0-pytorch', args.device, args.batch)
     args.out.mkdir(parents=True, exist_ok=True)
-    df = run(args.data, args.results, args.out, q.timesfm_forecaster(args.model, args.device, args.batch),
-             args.sham)
-    df.to_csv(args.out / 'per_target.csv', index=False)
+    df = run(args.data, args.results, args.out, forecast, args.sham, own_raw=args.backend == 'chronos')
+    df.to_csv(args.out / f'per_target{suffix}.csv', index=False)
     for split, part in df.groupby('split'):
-        print(f'\n== {split}: {part.record.nunique()} records')
+        print(f'\n== {args.backend} {split}: {part.record.nunique()} records')
         (args.out / split).mkdir(exist_ok=True)
-        q.analyse(part[~part.method.str.startswith('sham')], args.out / split, metrics=METRICS, pairs=pairs())
+        q.analyse(part[~part.method.str.startswith('sham')], args.out / split, suffix=suffix,
+                  metrics=METRICS, pairs=pairs())
         if args.sham:
             (args.out / 'sham' / split).mkdir(parents=True, exist_ok=True)
-            q.analyse(part, args.out / 'sham' / split, metrics=METRICS, pairs=sham_pairs())
+            q.analyse(part, args.out / 'sham' / split, suffix=suffix, metrics=METRICS, pairs=sham_pairs())
 
 
 if __name__ == '__main__':
