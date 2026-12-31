@@ -3,6 +3,7 @@ import numpy as np
 
 from qt_context import FS, H, CONTEXT_BEATS, beats_from_annotation, median_rr, score, targets, template
 from improve import residual_past
+from explainability import blur, occlude, shapley
 from reshape_study import regularise
 from rr_study import past_of, windows
 
@@ -85,6 +86,21 @@ def test_regularise_evens_the_rhythm_and_keeps_the_beats():
     assert np.array_equal(np.diff(moved[-6:]), np.roll(np.diff(peaks[-6:]), 1))
 
 
+def test_shapley_values_add_up_and_ignore_a_useless_player():
+    value = {m: float(3 * (m & 1) + 2 * (m >> 1 & 1) + (m & 1) * (m >> 1 & 1)) for m in range(8)}
+    phi = shapley(value, 3)
+    assert np.allclose(phi, [3.5, 2.5, 0]) and np.isclose(phi.sum(), value[7] - value[0])
+
+
+def test_occlusion_and_blur():
+    x = np.zeros(100)
+    x[50] = 1
+    hidden = occlude(x, 45, 56)
+    assert hidden.max() == 0 and len(hidden) == len(x) and x[50] == 1
+    spread = blur(x, np.array([-10, 0, 10]))
+    assert np.allclose(spread[[40, 50, 60]], 1 / 3)
+
+
 def test_residual_of_a_periodic_past_is_nearly_zero():
     x, sample, symbol = synthetic()
     item = list(targets(x, beats_from_annotation(sample, symbol)))[-5]
@@ -101,6 +117,8 @@ def test_rr_past_never_includes_the_target():
 
 if __name__ == '__main__':
     test_periodic_template_is_exact()
+    test_shapley_values_add_up_and_ignore_a_useless_player()
+    test_occlusion_and_blur()
     test_rr_past_never_includes_the_target()
     test_residual_of_a_periodic_past_is_nearly_zero()
     test_regularise_evens_the_rhythm_and_keeps_the_beats()
